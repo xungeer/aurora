@@ -2967,22 +2967,49 @@ def main():
             listing.returncode == 0 and "张卡" in listing.stdout
         )
 
-        # 3) 全局入口脚本存在且可执行（符号链接由 install-cli.sh 建，这里只查脚本本身）。
+        # 3) 全局入口脚本存在且可执行。
         launcher = SKILL_ROOT / "scripts" / "aurora"
         total += 1; passed += test(
             "global launcher script ships and is executable",
             launcher.exists() and os.access(launcher, os.X_OK)
         )
 
-        # 4) 入口脚本能真的转发：直接执行它，参数与退出码都要原样过去。
-        direct = subprocess.run(
-            [str(launcher), "--repo", str(repo), "--version"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        total += 1; passed += test(
-            "launcher forwards args and exit code",
-            direct.returncode == 0 and "Aurora" in direct.stdout
-        )
+        # 4) 从安装目录之外调用各个入口，用替代引擎核对参数边界和退出码。
+        with tempfile.TemporaryDirectory(prefix="aurora cli ") as cli_tmp:
+            cwd = Path(cli_tmp)
+            bin_dir = cwd / "local bin"
+            env = dict(os.environ, AURORA_BIN_DIR=str(bin_dir))
+            env.pop("AURORA_SKILL_DIR", None)
+            subprocess.run(["sh", str(launcher.with_name("install-cli.sh"))],
+                           cwd=cwd, env=env, capture_output=True, check=True)
+            installed = bin_dir / "aurora"
+            relay = cwd / "relay"
+            relay.mkdir()
+            (relay / "middle").symlink_to("../local bin/aurora")
+            chained = cwd / "linked aurora"
+            chained.symlink_to("relay/middle")
+            for label, entry in (("direct", launcher), ("installed", installed),
+                                 ("relative symlink chain", chained)):
+                result = subprocess.run([str(entry), "--version"], cwd=cwd, env=env,
+                                        capture_output=True, text=True)
+                total += 1; passed += test(
+                    f"{label} launcher finds the engine",
+                    result.returncode == 0 and result.stdout == ver.stdout
+                )
+
+            override = cwd / "alternate skill"
+            (override / "scripts").mkdir(parents=True)
+            (override / "scripts" / "aurora.py").write_text(
+                "import json, sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(37)\n"
+            )
+            args = ["--flag", "two words", "", "*"]
+            result = subprocess.run([str(installed), *args], cwd=cwd,
+                                    env=dict(env, AURORA_SKILL_DIR=str(override)),
+                                    capture_output=True, text=True)
+            total += 1; passed += test(
+                "installed launcher honors override and forwards args and exit code",
+                result.returncode == 37 and result.stdout.strip() == json.dumps(args)
+            )
 
         # ── 借鉴批（2026-11-24）：按阶段续跑 / diff / 结构化日志 ──────────────
         # 这一批解决「续跑不重复付钱」和「改动看得见」，⛔ 不动裁决。

@@ -11,8 +11,21 @@
 
 # 默认取本脚本自己所在的技能目录（scripts/ 的上一层）：⛔ 不写任何人的家目录路径，
 # 装到哪、软链到哪都跟着走；要指别处再用 AURORA_SKILL_DIR 覆盖。
-_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SKILL_DIR="${AURORA_SKILL_DIR:-$(CDPATH= cd -- "$_here/.." && pwd)}"
+SKILL_DIR=${AURORA_SKILL_DIR:-}
+if [ -z "$SKILL_DIR" ]; then
+    case $0 in
+        /*) launcher=$0 ;;
+        *)  launcher=$PWD/$0 ;;
+    esac
+    while [ -L "$launcher" ]; do
+        link=$(readlink "$launcher") || exit 2
+        case $link in
+            /*) launcher=$link ;;
+            *)  launcher=${launcher%/*}/$link ;;
+        esac
+    done
+    SKILL_DIR=$(CDPATH= cd -P "${launcher%/*}/.." && pwd -P) || exit 2
+fi
 TARGET="$SKILL_DIR/scripts/aurora.py"
 
 if [ ! -f "$TARGET" ]; then
